@@ -1,1 +1,309 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vasaloppet 2027 | Träningskalender</title>
+<style>
+:root{font-family:system-ui,Arial,sans-serif;color-scheme:light dark}
+*{box-sizing:border-box}
+body{margin:0;background:#eef3f6;color:#203247}
+main{max-width:760px;margin:auto;padding:20px}
+h1{margin-bottom:4px}
+.card{background:white;border-radius:12px;padding:16px;margin:12px 0;box-shadow:0 2px 8px #0001}
+.row{display:flex;align-items:center;gap:12px}
+.grow{flex:1}
+button,select,input{font:inherit;padding:9px;border:1px solid #aab6c0;border-radius:7px}
+button{cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #2888c8}
+.primary{background:#176c51;color:white;border:0}
+.muted{color:#607080;font-size:14px}
+.rest{background:#f8fafb}
+.done strong{text-decoration:line-through;color:#75828c}
+.bar{height:10px;background:#d9e3e9;border-radius:10px;overflow:hidden;margin-top:10px}
+.fill{height:100%;background:#198762;width:0}
+.nav{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:20px 0;text-align:center}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+.fields label{display:flex;flex-direction:column;gap:5px}
+.wide{grid-column:1/-1}
+input[type=checkbox]{width:22px;height:22px;accent-color:#198762}
+[hidden]{display:none!important}
+@media(max-width:420px){
+main{padding:12px}
+.fields{grid-template-columns:1fr}
+.wide{grid-column:auto}
+}
+@media(prefers-color-scheme:dark){
+body{background:#14212b;color:#e8eff5}
+.card{background:#243541}
+.rest{background:#1c2b35}
+.muted{color:#b4c3cd}
+button,select,input{background:#243541;color:#fff;border-color:#758897}
+.bar{background:#415361}
+}
+</style>
+</head>
+<body>
+<main>
+<h1>🎿 Vasaloppet 2027</h1>
+<p class="muted">Din träningskalender | 16 december 2026 till 7 mars 2027</p>
+<div class="card">
+<div class="row">
+<strong class="grow">Genomförda träningspass</strong>
+<strong id="total"></strong>
+</div>
+<div class="bar"><div class="fill" id="totalbar"></div></div>
+</div>
+<div class="nav">
+<button id="prev" type="button">←</button>
+<div>
+<h2 id="week"></h2>
+<p class="muted" id="range"></p>
+</div>
+<button id="next" type="button">→</button>
+</div>
+<div class="card">
+<div class="row">
+<strong class="grow">Veckans träning</strong>
+<span id="progress"></span>
+</div>
+<div class="bar"><div class="fill" id="weekbar"></div></div>
+</div>
+<div id="days"></div>
+<div class="card">
+<strong>💡 Veckans fokus</strong>
+<p id="focus"></p>
+</div>
+<p class="muted">Dina ändringar sparas automatiskt i den här webbläsaren. De synkroniseras inte mellan olika enheter.</p>
+</main>
+<script>
+(()=>{
+"use strict";
+const $=id=>document.getElementById(id);
+const names=["Söndag","Måndag","Tisdag","Onsdag","Torsdag","Fredag","Lördag"];
+const types=["Vilodag","SkiErg","Gym – helkropp","Löpning","Längdskidor","Cykling","Promenad","Annat"];
+const key="emil-vasaloppet-2027-v1";
+const base=new Date(2026,11,14);
+let current=0;
 
+function date(w,d){
+ const x=new Date(base);
+ x.setDate(x.getDate()+w*7+(d+6)%7);
+ return x;
+}
+function fmt(d){
+ return d.toLocaleDateString("sv-SE",{day:"numeric",month:"short"});
+}
+function iso(d){
+ const x=new Date(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()));
+ x.setUTCDate(x.getUTCDate()+4-(x.getUTCDay()||7));
+ const year=x.getUTCFullYear();
+ return {
+  year,
+  week:Math.ceil(((x-new Date(Date.UTC(year,0,1)))/86400000+1)/7)
+ };
+}
+function defaults(){
+ return Array.from({length:12},(_,w)=>{
+  const stage=w<3?0:w<7?1:w<10?2:3;
+  const times=[
+   [30,45,65,30],
+   [45,50,85,50],
+   [55,45,105,70],
+   [25,30,55,25]
+  ][stage];
+  let planned={
+   2:["SkiErg",times[0]],
+   4:["Gym – helkropp",times[1]],
+   6:["Löpning",times[2]],
+   0:["SkiErg",times[3]]
+  };
+  if(w===0)planned={
+   3:["SkiErg",30],
+   5:["Gym – helkropp",45],
+   6:["Löpning",60],
+   0:["SkiErg",30]
+  };
+  if(w===11)planned={
+   2:["SkiErg",20],
+   4:["Promenad",20],
+   0:["Vasaloppet 90 km",0]
+  };
+  return [1,2,3,4,5,6,0]
+   .filter(d=>w!==0||d>=3||d===0)
+   .map(d=>({
+    day:d,
+    type:planned[d]?.[0]||"Vilodag",
+    min:planned[d]?.[1]||0,
+    done:false,
+    note:""
+   }));
+ });
+}
+let data=defaults();
+try{
+ const saved=JSON.parse(localStorage.getItem(key));
+ if(Array.isArray(saved)&&saved.length===12&&
+ saved.every((week,i)=>Array.isArray(week)&&
+ week.length===(i===0?5:7)&&
+ week.every(s=>s&&Number.isInteger(s.day)&&
+ s.day>=0&&s.day<=6&&
+ typeof s.type==="string"&&s.type.length<=60&&
+ Number.isFinite(s.min)&&s.min>=0&&s.min<=600&&
+ typeof s.done==="boolean"&&
+ typeof s.note==="string"&&s.note.length<=150))){
+  data=saved;
+ }
+}catch(e){console.warn("Kunde inte läsa sparad träning.",e)}
+function save(){
+ try{localStorage.setItem(key,JSON.stringify(data))}
+ catch(e){console.warn("Kunde inte spara träningen.",e)}
+}
+function render(){
+ const a=date(current,1),b=date(current,0),iw=iso(a);
+ $("week").textContent="Vecka "+iw.week+" · "+iw.year;
+ $("range").textContent=fmt(current===0?new Date(2026,11,16):a)+" – "+fmt(b);
+ $("prev").disabled=current===0;
+ $("next").disabled=current===11;
+ const all=data.flat().filter(s=>s.type!=="Vilodag");
+ const done=all.filter(s=>s.done).length;
+ $("total").textContent=done+" av "+all.length;
+ $("totalbar").style.width=(all.length?done/all.length*100:0)+"%";
+ const active=data[current].filter(s=>s.type!=="Vilodag");
+ const completed=active.filter(s=>s.done).length;
+ $("progress").textContent=completed+" av "+active.length+" klara";
+ $("weekbar").style.width=(active.length?completed/active.length*100:0)+"%";
+ $("days").replaceChildren();
+
+ data[current].forEach(s=>{
+  const card=document.createElement("div");
+  card.className="card"+(s.type==="Vilodag"?" rest":"")+(s.done?" done":"");
+  const row=document.createElement("div");
+  row.className="row";
+
+  if(s.type!=="Vilodag"){
+   const cb=document.createElement("input");
+   cb.type="checkbox";
+   cb.checked=s.done;
+   cb.setAttribute("aria-label","Markera "+names[s.day]+" genomförd");
+   cb.addEventListener("change",()=>{
+    s.done=cb.checked;save();render();
+   });
+   row.append(cb);
+  }else{
+   const icon=document.createElement("span");
+   icon.textContent="💤";
+   row.append(icon);
+  }
+
+  const info=document.createElement("div");
+  info.className="grow";
+  const title=document.createElement("strong");
+  title.textContent=s.type;
+  const sub=document.createElement("div");
+  sub.className="muted";
+  sub.textContent=names[s.day]+" "+fmt(date(current,s.day))+
+   (s.min?" · "+s.min+" min":"");
+  info.append(title,sub);
+  if(s.note){
+   const note=document.createElement("div");
+   note.className="muted";
+   note.textContent=s.note;
+   info.append(note);
+  }
+
+  const edit=document.createElement("button");
+  edit.type="button";
+  edit.textContent="Ändra";
+  row.append(info,edit);
+  card.append(row);
+
+  const form=document.createElement("div");
+  form.className="fields";
+  form.hidden=true;
+  function field(text,input,wide=false){
+   const label=document.createElement("label");
+   if(wide)label.className="wide";
+   label.append(document.createTextNode(text),input);
+   form.append(label);
+  }
+
+  const type=document.createElement("select");
+  types.forEach(t=>{
+   const option=document.createElement("option");
+   option.value=t;option.textContent=t;
+   type.append(option);
+  });
+  type.value=types.includes(s.type)?s.type:"Annat";
+  field("Träningsform",type);
+
+  const mins=document.createElement("input");
+  mins.type="number";mins.min="0";mins.max="600";
+  mins.value=s.min;
+  field("Minuter",mins);
+
+  const custom=document.createElement("input");
+  custom.value=types.includes(s.type)?"":s.type;
+  custom.placeholder="Egen träningsform";
+  field("Om annat, ange namn",custom,true);
+
+  const note=document.createElement("input");
+  note.value=s.note;
+  note.placeholder="Valfri kommentar";
+  field("Anteckning",note,true);
+
+  const saveButton=document.createElement("button");
+  saveButton.type="button";
+  saveButton.className="primary";
+  saveButton.textContent="Spara ändring";
+  const error=document.createElement("div");
+  error.className="wide";
+  error.setAttribute("aria-live","polite");
+  form.append(saveButton,error);
+
+  saveButton.addEventListener("click",()=>{
+   const m=Number(mins.value);
+   if(mins.value.trim()===""||!Number.isFinite(m)||m<0||m>600){
+    error.textContent="Ange 0–600 minuter.";
+    return;
+   }
+   const t=type.value==="Annat"?custom.value.trim().slice(0,60):type.value;
+   if(!t){
+    error.textContent="Ange träningsform.";
+    return;
+   }
+   if(t==="Vilodag")s.done=false;
+   else if(s.type!==t)s.done=false;
+   s.type=t;
+   s.min=t==="Vilodag"?0:Math.round(m);
+   s.note=note.value.trim().slice(0,150);
+   save();render();
+  });
+
+  edit.addEventListener("click",()=>{
+   form.hidden=!form.hidden;
+   edit.textContent=form.hidden?"Ändra":"Stäng";
+  });
+  card.append(form);
+  $("days").append(card);
+ });
+
+ $("focus").textContent=current===0?
+  "Börja onsdag 16 december med 30 minuter lugn SkiErg.":
+  current<3?"Bygg rutin och prioritera återhämtning.":
+  current<7?"Öka uthålligheten gradvis. Prioritera riktiga skidpass när du kan.":
+  current<10?"Fokusera på långpass, energiintag och skidteknik.":
+  "Minska träningsmängden inför Vasaloppet och prioritera återhämtning.";
+}
+$("prev").addEventListener("click",()=>{
+ current=Math.max(0,current-1);render();
+});
+$("next").addEventListener("click",()=>{
+ current=Math.min(11,current+1);render();
+});
+render();
+})();
+</script>
+</body>
+</html>
